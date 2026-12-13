@@ -9,6 +9,7 @@ import (
 )
 
 type BindingRequest struct {
+	Cooled                   map[string]bool
 	Decision                 router.Decision
 	DeploymentKeyedProviders map[string]struct{}
 	CustomerKeyedProviders   map[string]struct{}
@@ -18,11 +19,10 @@ type BindingRequest struct {
 	UserForced               bool
 	ForceModel               bool
 	PreferredProvider        string
-	Cooled                   map[string]bool
 }
 
 func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
-	return cooledLast(orderedBindings(req), req.Cooled)
+	return cooledLast(orderedBindings(req), req)
 }
 
 func orderedBindings(req BindingRequest) []catalog.ProviderBinding {
@@ -76,13 +76,13 @@ func orderedBindings(req BindingRequest) []catalog.ProviderBinding {
 	return customerKeyedFirst(withPrimaryFirst(bindings, primary, primaryExcluded), req.CustomerKeyedProviders)
 }
 
-func cooledLast(bindings []catalog.ProviderBinding, cooled map[string]bool) []catalog.ProviderBinding {
-	if len(bindings) < 2 || len(cooled) == 0 {
+func cooledLast(bindings []catalog.ProviderBinding, req BindingRequest) []catalog.ProviderBinding {
+	if len(bindings) < 2 || len(req.Cooled) == 0 {
 		return bindings
 	}
 	ordered := make([]catalog.ProviderBinding, 0, len(bindings))
 	for _, binding := range bindings {
-		if !cooled[binding.Provider] {
+		if !sharedBindingCooled(binding.Provider, req) {
 			ordered = append(ordered, binding)
 		}
 	}
@@ -90,11 +90,16 @@ func cooledLast(bindings []catalog.ProviderBinding, cooled map[string]bool) []ca
 		return bindings
 	}
 	for _, binding := range bindings {
-		if cooled[binding.Provider] {
+		if sharedBindingCooled(binding.Provider, req) {
 			ordered = append(ordered, binding)
 		}
 	}
 	return ordered
+}
+
+func sharedBindingCooled(provider string, req BindingRequest) bool {
+	_, customerKeyed := req.CustomerKeyedProviders[provider]
+	return req.Cooled[provider] && !customerKeyed && !(req.SubscriptionServes && provider == req.Decision.Provider)
 }
 
 func customerKeyedFirst(bindings []catalog.ProviderBinding, customerKeyed map[string]struct{}) []catalog.ProviderBinding {
